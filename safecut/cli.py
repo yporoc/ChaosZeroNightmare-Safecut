@@ -63,6 +63,8 @@ def cmd_build(a):
     print('  PRISTINE        %d 个点位原字节全部命中' % len(pf['sites']))
     print('  函数体边界      与 .pdata 全等（%d 个体）' % len(prof['bds']))
     print('  外部跳入体内    %d 处 %s' % (len(pf['intr']), pf['intr'][:4]))
+    print('  跳入假阳性      %d 条已逐条否掉 %s' % (
+        len(pf['intr_fp']), ['%s->%s' % (d['frm'], d['tgt']) for d in pf['intr_fp']][:4]))
     print('  .pdata 覆盖blob %d 条' % pf['blob_fr'])
     c = pf['ckd']
     print('  校验和          存储=%s whole=%s trunc_at_cert_rva=%s excl_cert_region=%s' % (
@@ -120,6 +122,7 @@ def cmd_build(a):
                                   entry=hex(pe.entry), sizeof_headers=pe.sizeof_headers),
                    preflight=dict(sites=[dict(id=i, rva=hex(r), off=hex(o), orig=h) for i, r, o, h in pf['sites']],
                                   external_jumps_into_bodies=pf['intr'],
+                                  external_jump_false_positives=pf['intr_fp'],
                                   pdata_overlap_with_blob=pf['blob_fr'], checksum=
                                   {k: hex(v) for k, v in pf['ckd'].items()}, checksum_write=pf['ck_write']),
                    seconds=round(time.time() - t0, 1), outputs=ledger),
