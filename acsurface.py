@@ -175,8 +175,21 @@ class Surface:
             body = self.buf[self.pe.r2o(o):self.pe.r2o(hi)]
             who = sorted({hex(f) for t, lst in sites.items() if o <= t < hi for f, _s in lst})
             nr = sum(1 for r in self.pe.reloc_targets() if o <= r < hi)
+            # 数据侧指针普查：对象应只被本表 slot0 指向（AC 自己的账本）。
+            # 表外的数据指针 ⇒ 有表外消费者，V6 不许抹。
+            va8 = struct.pack('<Q', IB + o)
+            in_table = outside = 0
+            for x in self.pe.sections:
+                seg2 = self.buf[x['rp']:x['rp'] + x['rs']]
+                for m in re.finditer(re.escape(va8), seg2):
+                    hr = x['va'] + m.start()
+                    if self.TABLE <= hr < self.TABLE + GROUPS * GS * 8:
+                        in_table += 1
+                    else:
+                        outside += 1
             obj_ranges.append(dict(lo=o, hi=hi, referrers=who, reloc_targets=nr,
-                                   nonzero=sum(1 for c in body if c), bytes=len(body)))
+                                   nonzero=sum(1 for c in body if c), bytes=len(body),
+                                   data_ptrs_in_table=in_table, data_ptrs_outside=outside))
         readers = sorted({f for f, ts in refs.items()
                           if any(self.TABLE <= t < self.TABLE + GROUPS * GS * 8 for t in ts)})
         rd = []
@@ -198,22 +211,43 @@ class Surface:
     def literals(self):
         refs, callers, sites = self.refs_and_callers()
         KEY = re.compile(b'(uncheetah|uncheater|custodia|\\.smt|1t_cPrPctNtF|XignCode|error code|error Hcode)')
-        lo, hi = NAMEBLK_HINT
+        # 名块窗口现场推导：抹串目标与派发表所在的 .rdata 邻域（旧代际登记窗只作兜底，
+        # 硬编码窗在新代际会整体偏移导致清点恒 0）
+        wins = []
         try:
-            d0 = self.buf[self.pe.r2o(lo):self.pe.r2o(hi)]
+            anchors = [int(s['rva'], 16) for s in self.derived['strings']]
+            anchors.append(int([c for c in self.derived['controls']
+                                if c['id'] == 'handler_table_body'][0]['rva'], 16))
         except Exception:
-            lo = min(int(s['rva'], 16) for s in self.derived['strings']) - 0xB00
-            hi = lo + 0x1000
-            d0 = self.buf[self.pe.r2o(lo):self.pe.r2o(hi)]
-        items = [(lo + m.start(), m.group()[:-1]) for m in re.finditer(rb'[^\x00]{4,}\x00', d0)]
+            anchors = []
+        for a in anchors:
+            wins.append((max(0, a - 0x400), a + 0x400))
+        wins.append(NAMEBLK_HINT)
+        wins.sort()
+        merged = []
+        for a, b in wins:
+            if merged and a <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+            else:
+                merged.append((a, b))
+        items = {}
+        for lo, hi in merged:
+            try:
+                d0 = self.buf[self.pe.r2o(lo):self.pe.r2o(hi)]
+            except Exception:
+                continue
+            for m in re.finditer(rb'[^\x00]{4,}\x00', d0):
+                r = lo + m.start()
+                if r not in items:
+                    items[r] = m.group()[:-1]
         out = []
-        for r, s in items:
+        for r, s in sorted(items.items()):
             if not KEY.search(s):
                 continue
             wr = sorted({hex(f) for t, lst in sites.items() if r <= t < r + len(s) + 1 for f, _s in lst})
             scrubbed = any(int(x['rva'], 16) == r for x in self.derived['strings'])
             out.append(dict(rva=r, text=s.decode('latin1'), rip_referrers=wr, already_scrubbed=scrubbed))
-        return dict(block=(hex(lo), hex(hi)), strings=len(items), ac_strings=out)
+        return dict(block=[(hex(a), hex(b)) for a, b in merged], strings=len(items), ac_strings=out)
 
     # ---- 4) 最大安全档位组装 ----
     def slot_pokes(self):
@@ -239,17 +273,29 @@ class Surface:
                     continue
                 if r in self.ent or r in self.stubbed:
                     continue
-                # 表是数据，sites 只收代码引用：用它标出"槽指向的是不是共享例程"
+                # 表是数据，sites 只收代码引用：用它标出"槽指向的是不是共享例程"。
+                # 槽目标可能在 AC 区外（无 unwind 信息的 thunk/助手，甚至被游戏直调）——
+                # 重定向只改表内 8 字节，不碰目标本体；读取者只此 4 个 AC 函数是安全前提，
+                # 目标归属证据必须留档，代际变化时第一时间可见。
                 ext = sorted({hex(f) for f, s in sites.get(r, [])})
+                real_ext = sorted({hex(f) for f, s in sites.get(r, []) if self.real_instruction(s)})
+                tail_hi = self.T['va'] + self.T['vs']
                 rec = dict(id="slot%d_%d" % (gi, si), rva=q, min_tier=7,
                            bytes=struct.pack("<Q", IB + tgt).hex(), from_rva=r,
-                           enclosing=self.func_of(r), shared_referrers=len(ext), extern=ext[:5])
+                           enclosing=self.func_of(r), shared_referrers=len(ext), extern=ext[:5],
+                           target_is_pdata=r in self.ent,
+                           target_in_ac_region=bool(self.BLOB[0] <= r < tail_hi),
+                           target_real_referrers=real_ext[:6],
+                           target_real_referrer_count=len(real_ext))
                 out.append(rec)
                 if ext:
                     shared.append(rec)
         if not out:
             raise SurfaceError('没有需要重定向的槽（可能表结构判断变了）')
-        return dict(target=tgt, pokes=out, shared=shared)
+        non_ac = sum(1 for k in out if not k['target_in_ac_region'])
+        with_callers = sum(1 for k in out if k['target_real_referrer_count'])
+        return dict(target=tgt, pokes=out, shared=shared,
+                    non_ac_targets=non_ac, targets_with_callers=with_callers)
 
     def max_tiers(self):
         chk, reg, tm = self.checks()
@@ -281,11 +327,12 @@ class Surface:
              '缺 %s' % [k for k, v in reg['tail_fingerprints'].items() if not v]),
         ]
         for i, o in enumerate(tm['objects']):
-            ok = not o['referrers'] and not o['reloc_targets']
+            ok = not o['referrers'] and not o['reloc_targets'] and not o.get('data_ptrs_outside', 0)
             rows.append(('V6', '派发对象 %d 可抹' % i, ok,
-                         '%d B，零静态引用零重定位' % o['bytes'],
+                         '%d B，零代码引用零重定位；数据侧仅被本表 slot0 指向（AC 自身账本）' % o['bytes'],
                          '被静态引用 %s' % o['referrers'][:3] if o['referrers']
-                         else '含 %d 个重定位目标' % o['reloc_targets']))
+                         else ('含 %d 个重定位目标' % o['reloc_targets'] if o['reloc_targets']
+                               else '表外数据指针 %d 个，消费面不明 ⇒ 不抹' % o.get('data_ptrs_outside', -1))))
         for rd in tm['readers']:
             if rd['already_stubbed']:
                 continue
@@ -294,8 +341,10 @@ class Surface:
         try:
             sp = self.slot_pokes()
             rows.append(('V7', '派发表有待重定向的槽', bool(sp['pokes']),
-                         '%d 个槽 → 桩 %s（共享槽 %d 个不动）' % (
-                             len(sp['pokes']), hex(sp['target']), len(sp['shared'])),
+                         '%d 个槽 → 桩 %s（共享槽 %d 个不动；%d 个槽目标在 AC 区外——无 unwind 的 '
+                         'thunk/助手，直调不经表，其中 %d 个有真实直调者）' % (
+                             len(sp['pokes']), hex(sp['target']), len(sp['shared']),
+                             sp.get('non_ac_targets', -1), sp.get('targets_with_callers', -1)),
                          '一个槽都不需要重定向'))
         except SurfaceError as ex:
             rows.append(('V7', '派发表有待重定向的槽', False, '', str(ex)))
