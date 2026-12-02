@@ -1,4 +1,4 @@
-"""前置检查与四档构建。全部改动只由 profile 决定，构建器本身不含目标程序坐标。"""
+import bisect
 import re
 import struct
 
@@ -9,6 +9,38 @@ class PreflightError(RuntimeError):
     pass
 
 
+def _classify_jump_candidates(fi, pe, cand):
+    try:
+        from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+        md = Cs(CS_ARCH_X86, CS_MODE_64)
+    except ImportError:
+        md = None
+    fr = pe.functions()
+    begins = sorted(x[0] for x in fr)
+    frmap = {x[0]: (x[0], x[1]) for x in fr}
+    cache = {}
+    real, fp = [], []
+    for frm, tgt, b in cand:
+        i = bisect.bisect_right(begins, frm) - 1
+        f = frmap[begins[i]] if i >= 0 else None
+        ins = None
+        if md is not None and f and f[0] <= frm < f[1]:
+            if f[0] not in cache:
+                off = pe.r2o(f[0])
+                cache[f[0]] = {x2.address: x2 for x2 in
+                               md.disasm(fi[off:off + (f[1] - f[0])], f[0])}
+            ins = cache[f[0]].get(frm)
+        if ins is not None:
+            real.append((hex(frm), hex(tgt)))
+        elif md is None or f is None:
+            real.append((hex(frm), hex(tgt)))                       
+        else:
+            fp.append(dict(frm=hex(frm), tgt=hex(tgt), body=hex(b['lo']),
+                           enclosing='%#x..%#x' % f, verified=True,
+                           note='字节不在所在函数入口线性反汇编的指令边界上（正则假阳性）'))
+    return real, fp
+
+
 def _text(pe):
     for x in pe.sections:
         if x['n'] == '.text':
@@ -17,7 +49,6 @@ def _text(pe):
 
 
 def checksum_candidates(fi, pe):
-    """返回三种候选算法的算得值。写不写字段由 profile 的 candidates + 是否命中存储值决定。"""
     stored = struct.unpack_from('<I', fi, pe.checksum_off)[0]
     probe = bytearray(fi)
     struct.pack_into('<I', probe, pe.checksum_off, 0)
@@ -50,18 +81,19 @@ def preflight(fi, pe, prof):
             raise PreflightError('函数体 %#x..%#x 与 .pdata 边界不符' % (b['lo'], b['hi']))
     t = _text(pe)
     seg = fi[t['rp']:t['rp'] + t['rs']]
-    intr = []
+    cand = []
     for b in prof['bds']:
         for pat in (b'\xe8', b'\xe9'):
             for m in re.finditer(pat, seg):
                 frm = t['va'] + m.start()
                 tgt = frm + 5 + struct.unpack_from('<i', seg, m.start() + 1)[0]
                 if b['lo'] < tgt < b['hi'] and not (b['lo'] <= frm < b['hi']):
-                    intr.append((hex(frm), hex(tgt)))
+                    cand.append((frm, tgt, b))
+    intr, intr_fp = _classify_jump_candidates(fi, pe, cand)
     blob_fr = [x for x in fr if x[0] < prof['blob'][1] and x[1] > prof['blob'][0]]
     ckd = checksum_candidates(fi, pe)
     hit = [k for k in prof['ck_candidates'] if ckd.get(k) == ckd['stored']]
-    return dict(sites=sites, intr=intr, blob_fr=len(blob_fr), ckd=ckd,
+    return dict(sites=sites, intr=intr, intr_fp=intr_fp, blob_fr=len(blob_fr), ckd=ckd,
                 ck_write=bool(hit), ck_hit=hit)
 
 

@@ -1,5 +1,4 @@
-# -*- coding: utf-8 -*-
-"""一次扫描给出：作用点是否存在、外部改动与哪些动作区重叠、可执行动作清单。"""
+                       
 import hashlib
 import io
 import json
@@ -10,11 +9,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 WS = os.path.dirname(REPO)
 sys.path.insert(0, HERE)
-import paths as _paths  # noqa: E402
-import acsurface  # noqa: E402
-from safecut.pe import PE, diff_ranges  # noqa: E402
+import paths as _paths              
+import acsurface              
+from safecut.pe import PE, diff_ranges              
 
-# 参照用的已知原版：机器路径一律来自环境变量 CZN_GAME_EXE 或本机 local_paths.txt
+                                                        
 KNOWN_PRISTINE = [os.path.join(WS, 'ssr-stove-shield.exe.exe')]
 for _g in ([_paths.game_exe()] if _paths.game_exe() else []) + (
         [_paths.factory_original()] if _paths.factory_original() else []):
@@ -27,8 +26,6 @@ def sha(b):
 
 
 def plan_ranges(prof):
-    """profile 里所有计划动作摊成 (名字, 起RVA, 止RVA, 该动作从第几档起生效)。
-    档位号取自 profile 自己的 tier/min_tier 字段，不在这里另抄一份映射。"""
     out = []
     for e in prof['entries']:
         out.append(('entry:' + e['id'], int(e['rva'], 16), int(e['rva'], 16) + int(e['n']),
@@ -52,14 +49,13 @@ def overlap(a0, a1, b0, b1):
 
 
 def _drop(prof, kind, arg):
-    """把一个动作从计划里移除（跳过），并清掉因此变空的档位。"""
     if kind == 'entry':
         prof['entries'] = [e for e in prof['entries'] if e['id'] != arg]
     elif kind == 'body':
         prof['bodies'] = [b for b in prof['bodies'] if int(b['lo'], 16) != arg]
     elif kind == 'blob':
         prof['tiers'] = [t for t in prof['tiers'] if t['tier'] != 3]
-        prof['blob'] = dict(lo=prof['blob']['lo'], hi=prof['blob']['lo'])   # 长度 0 ⇒ 不清任何东西
+        prof['blob'] = dict(lo=prof['blob']['lo'], hi=prof['blob']['lo'])                  
     elif kind == 'str':
         prof['strings'] = [s for s in prof['strings'] if int(s['rva'], 16) != arg]
     elif kind == 'zero':
@@ -83,7 +79,6 @@ def _drop(prof, kind, arg):
 
 
 def _pristine_ref(buf):
-    """在同尺寸同镜像的已知原版里挑差异最小的一颗；差太多判为另一颗 build，不做参照。"""
     pe = PE(buf)
     best = None
     for k in KNOWN_PRISTINE:
@@ -106,8 +101,6 @@ def _pristine_ref(buf):
 
 
 def scan(path, verbose=False, stamp=True):
-    """一次扫描，返回 (rows, prof, meta)：rows = [(组, 名称, 命中?, 说明)]，
-    prof 只含命中的动作（None = 没有可执行的东西），meta = {size, sha256, ref, their_ranges, tiers}。"""
     buf = open(path, 'rb').read()
     meta = {'input': os.path.basename(path), 'size': len(buf), 'sha256': sha(buf),
             'ref': None, 'their_ranges': [], 'conflicts': []}
@@ -150,7 +143,7 @@ def scan(path, verbose=False, stamp=True):
                        'their_ranges': [[a, b] for a, b in blocks][:400]}
         meta['their_ranges'] = meta['ref']['their_ranges']
         for nm, (tier, rng) in sorted(hits.items()):
-            kind, _, arg = nm.partition(':')      # 'blob' 这类动作名里没有冒号
+            kind, _, arg = nm.partition(':')                         
             _drop(prof, kind, int(arg, 16) if kind in ('str', 'body') else arg)
             meta['conflicts'].append({'kind': '别人的改动与我的动作区重叠', 'hit': nm, 'tier': tier,
                                       'range': rng})
@@ -181,7 +174,6 @@ def scan(path, verbose=False, stamp=True):
 
 
 def check(path, verbose=True):
-    """旧接口（test_compat 那 12 条腿在用）：把 scan() 的结果摊成兼容性报告。"""
     rows, prof, meta = scan(path, verbose=False)
     rep = {'input': meta['input'], 'size': meta['size'], 'sha256': meta['sha256'],
            'conflicts': list(meta['conflicts']), 'notes': [], 'blocked_tiers': [],
@@ -196,7 +188,7 @@ def check(path, verbose=True):
         kind = '锚定失败' if any(nm == '中止' for _g, nm, _o, _w in rows) else '结构自证不通过'
         rep['conflicts'].append({'kind': kind,
                                  'detail': ('%s：%s' % (miss[0][1], miss[0][2])) if miss else '没有可执行动作'})
-        rep['blocked_tiers'] = ['V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7'] if kind == '锚定失败' \
+        rep['blocked_tiers'] = ['V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7'] if kind == '锚定失败'\
             else ['V5', 'V6', 'V7']
         rep['verdict'] = '不能处理' if kind == '锚定失败' else '冲突'
     else:

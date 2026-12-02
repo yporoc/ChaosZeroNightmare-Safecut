@@ -1,4 +1,3 @@
-"""PE x64 底盘：节表/数据目录/重定位/校验和/差异区段。只做解析与计算，不含任何目标程序语义。"""
 import struct
 import re
 import math
@@ -63,7 +62,6 @@ class PE:
         raise PEError('文件偏移 %#x 不落任何节' % off)
 
     def functions(self):
-        """异常目录 (.pdata) 里的 (Begin,End,Unwind) 三元组。"""
         rva, sz = self.dir(3)
         if not rva:
             return []
@@ -76,7 +74,6 @@ class PE:
         return sorted(out)
 
     def reloc_targets(self):
-        """基址重定位目标 RVA 集合，含类型号（5=HIGHLOW 10=DIR64）。"""
         rva, sz = self.dir(5)
         if not rva:
             return set()
@@ -99,7 +96,6 @@ class PE:
 
 
 def checksum16(buf):
-    """PE 头部 CheckSum 字段的标准算法（16 位累加 + 长度）。"""
     import numpy as np
     a = np.frombuffer(buf, dtype=np.uint16)
     s = int(a[:len(a) // 2 * 2].astype(np.uint64).sum())
@@ -112,7 +108,6 @@ def checksum16(buf):
 
 
 def diff_ranges(a, b):
-    """两个等长缓冲的不相同起始文件偏移区段 [(start,end)]。"""
     import numpy as np
     if len(a) != len(b):
         raise PEError('长度不等 %d/%d' % (len(a), len(b)))
@@ -135,7 +130,6 @@ RIP_PAT = re.compile(rb'([\x48\x4c][\x8b\x8d][\x05\x0d\x15\x1d\x25\x2d\x35\x3d])
 
 
 def rip_targets(buf, base_rva, lo_off, hi_off):
-    """给出 [lo_off,hi_off) 内所有 rip 相对指令的 (指令文件偏移, 目标RVA)。"""
     out = []
     seg = buf[lo_off:hi_off]
     for m in RIP_PAT.finditer(seg):

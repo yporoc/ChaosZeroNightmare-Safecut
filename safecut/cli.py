@@ -1,6 +1,3 @@
-"""命令行：build / verify-file / derive / probe / doctor。
-写盘边界：输入哈希须匹配 profile，产物目录不得等于源目录，写完读回再核，核不过删除本次写入。
-"""
 import argparse
 import hashlib
 import io
@@ -63,6 +60,8 @@ def cmd_build(a):
     print('  PRISTINE        %d 个点位原字节全部命中' % len(pf['sites']))
     print('  函数体边界      与 .pdata 全等（%d 个体）' % len(prof['bds']))
     print('  外部跳入体内    %d 处 %s' % (len(pf['intr']), pf['intr'][:4]))
+    print('  跳入假阳性      %d 条已逐条否掉 %s' % (
+        len(pf['intr_fp']), ['%s->%s' % (d['frm'], d['tgt']) for d in pf['intr_fp']][:4]))
     print('  .pdata 覆盖blob %d 条' % pf['blob_fr'])
     c = pf['ckd']
     print('  校验和          存储=%s whole=%s trunc_at_cert_rva=%s excl_cert_region=%s' % (
@@ -120,6 +119,7 @@ def cmd_build(a):
                                   entry=hex(pe.entry), sizeof_headers=pe.sizeof_headers),
                    preflight=dict(sites=[dict(id=i, rva=hex(r), off=hex(o), orig=h) for i, r, o, h in pf['sites']],
                                   external_jumps_into_bodies=pf['intr'],
+                                  external_jump_false_positives=pf['intr_fp'],
                                   pdata_overlap_with_blob=pf['blob_fr'], checksum=
                                   {k: hex(v) for k, v in pf['ckd'].items()}, checksum_write=pf['ck_write']),
                    seconds=round(time.time() - t0, 1), outputs=ledger),
@@ -173,7 +173,7 @@ def cmd_derive(a):
 
 
 def cmd_probe(a):
-    from . import probe as _probe       # 只有 probe 子命令需要，GUI 路径不加载
+    from . import probe as _probe                                 
     fi = open(a.inp, 'rb').read()
     rep = _probe.report(fi)
     os.makedirs(os.path.abspath(a.out), exist_ok=True)
@@ -207,7 +207,7 @@ def cmd_verify_file(a):
     fi = _load_input(a.inp, prof)
     pe = _pe.PE(fi)
     prod = open(a.product, 'rb').read()
-    # 重建必须与 cmd_build 用同一个 ck_write：校验和可复现时引擎会写回，固定 False 会让复核在这里不一致
+                                                                    
     pf = _patch.preflight(fi, pe, prof)
     data, writes, _ = _patch.build(fi, pe, prof, a.tier, pf['ck_write'])
     if sha(prod) != sha(data):

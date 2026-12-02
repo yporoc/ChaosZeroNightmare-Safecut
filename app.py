@@ -1,7 +1,4 @@
-# -*- coding: utf-8 -*-
-"""图形界面：「只读检测」列作用点是否存在，「执行」按检测结果构建产物。
-输入只读，只写输出目录；--analyze <exe> 与 --selfcheck 为无界面入口。
-"""
+                       
 import argparse
 import contextlib
 import io
@@ -19,13 +16,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 if os.path.isdir(os.path.join(REPO, 'tools')):
     sys.path.insert(0, os.path.join(REPO, 'tools'))
-import paths  # noqa: E402
+import paths              
 ENGINE = paths.engine_dir()
 if ENGINE not in sys.path:
     sys.path.insert(0, ENGINE)
-import compat  # noqa: E402
-from safecut import cli as scl  # noqa: E402
-from safecut.pe import PE  # noqa: E402
+import compat              
+from safecut import cli as scl              
+from safecut.pe import PE              
 
 C_BG, C_PANEL, C_LOG, C_ACCENT, C_OK = '#1a1a1c', '#202024', '#121214', '#0a84ff', '#3fb950'
 C_WARN, C_ERR, C_FG, C_DIM = '#d29922', '#f85149', '#e6edf3', '#8b949e'
@@ -54,8 +51,8 @@ class App(ctk.CTk):
         ctk.set_appearance_mode('dark')
         self.q = queue.Queue()
         self.busy = False
-        self.det = None          # (源路径, rows, prof, meta)：执行只认这份检测结果
-        self.interactive = True  # 命令行入口置 False：没有弹窗可问，缺失项按跳过继续
+        self.det = None                                              
+        self.interactive = True                                
 
         body = ctk.CTkFrame(self, fg_color='transparent')
         body.pack(fill='both', expand=True, padx=12, pady=10)
@@ -100,12 +97,12 @@ class App(ctk.CTk):
         self.status.pack(fill='x', side='bottom')
         self.after(60, self.pump)
 
-    # ---------- 通用 ----------
+                              
     def _tb(self):
         return getattr(self.log, '_textbox', None)
 
     def say(self, s, col=None):
-        # CTkTextbox 的 text_color 是控件级前景色：按行改色会把全文重染 ⇒ 用 Tk tag 上色
+                                                                  
         tb = self._tb()
         if tb is None:
             self.log.insert('end', s + '\n')
@@ -176,7 +173,6 @@ class App(ctk.CTk):
             self.q.put(('done', ('失败：%r' % ex, C_ERR)))
 
     def eng(self, fn, ns):
-        """调用引擎自身的命令行函数（与命令行同一份代码），捕获其打印，退出码即结论。"""
         buf = io.StringIO()
         try:
             with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
@@ -191,7 +187,6 @@ class App(ctk.CTk):
 
     @staticmethod
     def digest(txt):
-        """引擎输出压成三行：前置、构建、尺子自证；失败时原样给出全部输出便于定位。"""
         out = []
         pre = [l.strip() for l in txt.splitlines() if 'PRISTINE' in l or '外部跳入体内' in l]
         if pre:
@@ -206,7 +201,7 @@ class App(ctk.CTk):
                 out.append('自证    ' + l.split('尺子自证:')[-1].strip()[:96])
         return out
 
-    # ---------- ① 只读检测 ----------
+                                  
     def detect(self, path):
         self.head('输入')
         buf = open(path, 'rb').read()
@@ -243,9 +238,8 @@ class App(ctk.CTk):
         self.row('结论', '作用点全部找到，可以执行', C_OK)
         return True, '检测完成：全部找到'
 
-    # ---------- ② 执行 ----------
+                                
     def ask_missing(self, miss):
-        """界面里弹窗问要不要跳过着做；命令行入口没有弹窗，直接按跳过继续并把这句话写进日志。"""
         if self.interactive:
             return messagebox.askyesno(
                 '存在未找到的作用点',
@@ -328,7 +322,7 @@ def main():
         pass
     a = App()
     if '--selfcheck' in sys.argv:
-        # 自检结果一律落盘：无控制台的 exe 里 sys.stdout 可能是 None
+                                                  
         a.update()
         txt = 'RESULT OK | python=%s frozen=%s ctk=%s engine=%s profiles=%s out=%s\n' % (
             sys.version.split()[0], bool(getattr(sys, 'frozen', False)),
@@ -347,17 +341,17 @@ def main():
         ok, msg = a.do_detect()
         a.pump()
         a.update()
-        txt = '\n'.join(a.log.get('1.0', 'end').splitlines()[-40:]) + \
+        txt = '\n'.join(a.log.get('1.0', 'end').splitlines()[-40:]) +\
             '\nRESULT %s | %s\n' % ('OK' if ok else 'RED', msg)
         try:
             print(txt)
         except Exception:
-            pass        # 无控制台的冻结 exe 里 sys.stdout 可能为 None
+            pass                                           
         with io.open(os.path.join(paths.app_dir(), 'safecut-analyze.txt'), 'w', encoding='utf-8') as f:
-            f.write(txt)   # 同一份内容落盘，供脚本化验收读取
+            f.write(txt)                     
         return 0 if ok else 1
     if '--build' in sys.argv:
-        # 无界面走同一条流程：检测 → 执行（缺失项跳过并说明）→ 复核；结果既打印也落盘
+                                                  
         i = sys.argv.index('--build')
         if len(sys.argv) <= i + 1:
             return 2
@@ -372,7 +366,7 @@ def main():
             ok, msg = a.do_exec()
         a.pump()
         a.update()
-        txt = '\n'.join(a.log.get('1.0', 'end').splitlines()[-60:]) + \
+        txt = '\n'.join(a.log.get('1.0', 'end').splitlines()[-60:]) +\
             '\nRESULT %s | %s\n' % ('OK' if ok else 'RED', msg)
         try:
             print(txt)

@@ -1,5 +1,4 @@
-# -*- coding: utf-8 -*-
-"""逐项判定作用点：坐标全部现场推导，断言不过就不产出，只做证据支持的动作。"""
+                       
 import hashlib
 import os
 import re
@@ -11,18 +10,18 @@ from collections import defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-from paths import engine_dir, profiles_dir  # noqa: E402
+from paths import engine_dir, profiles_dir              
 
 ENGINE = engine_dir()
 if ENGINE not in sys.path:
     sys.path.insert(0, ENGINE)
-from safecut.pe import PE, entropy  # noqa: E402
-from safecut import derive as _d  # noqa: E402
+from safecut.pe import PE, entropy              
+from safecut import derive as _d              
 
 RIP = re.compile(b'([\\x48\\x4c][\\x8b\\x8d][\\x05\\x0d\\x15\\x1d\\x25\\x2d\\x35\\x3d])(.{4})', re.S)
 CALL = re.compile(b'([\\xe8\\xe9])(.{4})', re.S)
 GS, GROUPS = 7, 4
-# 尾区的正面指纹：这几条同时出现才允许清零（缺任何一条 ⇒ 那段可能已被别人的东西占住）
+                                             
 TAIL_FINGERPRINTS = {
     'AC_PDB': b'client_x64.pdb',
     'WinVerifyTrust': b'WinVerifyTrust',
@@ -32,7 +31,7 @@ TAIL_FINGERPRINTS = {
     'sec_rsrc01': b'.rsrc$01',
 }
 NAMEBLK_HINT = (0x2122100, 0x2122d90)
-# 档位依据只登记这一份：构建与降级 profile 都从这里取，避免两处各写一套等级。
+                                            
 TIERS_META = {
     'V1-entries': ('实证', '真机长时间游玩无异常（V1/V4 已在装机机上跑过）'),
     'V2-bodypurged': ('实证', '函数体按 .pdata 全长填充，外部零跳入'),
@@ -115,7 +114,6 @@ class Surface:
         return self._rc
 
     def real_instruction(self, addr):
-        """addr 是否真的落在某函数从入口线性反汇编出来的指令边界上（正则命中的假阳性全在这里被否掉）。"""
         f = self.func_of(addr)
         if f is None:
             return None
@@ -128,7 +126,7 @@ class Surface:
                 break
         return None
 
-    # ---- 1) AC 区完整范围：加密体 + 明文尾 ----
+                                     
     def ac_region(self):
         self._load()
         T = self.T
@@ -144,7 +142,7 @@ class Surface:
                 real.append((hex(t), hex(f), hex(s)))
         d = self.buf[self.pe.r2o(tail[0]):self.pe.r2o(tail[1])]
         reloc_in_tail = sum(1 for r in self.pe.reloc_targets() if tail[0] <= r < tail[1])
-        # 尾区必须是"AC 自己的明文尾"：靠指纹串正面认定，缺一条就不许清零
+                                            
         fp = {name: (pat in d) for name, pat in TAIL_FINGERPRINTS.items()}
         return dict(region_lo=self.BLOB[0], region_hi=tail[1], enc_lo=self.BLOB[0], enc_hi=self.BLOB[1],
                     tail_lo=tail[0], tail_hi=tail[1], tail_bytes=tail[1] - tail[0],
@@ -158,7 +156,7 @@ class Surface:
                     tail_strings=[m.group().decode('latin1') for m in
                                   re.finditer(rb'[\x20-\x7e]{6,}', d)][:14])
 
-    # ---- 2) 派发表逐槽 + 对象 + 读取者 ----
+                                   
     def table_map(self):
         refs, callers, sites = self.refs_and_callers()
         IB = self.pe.image_base
@@ -175,8 +173,21 @@ class Surface:
             body = self.buf[self.pe.r2o(o):self.pe.r2o(hi)]
             who = sorted({hex(f) for t, lst in sites.items() if o <= t < hi for f, _s in lst})
             nr = sum(1 for r in self.pe.reloc_targets() if o <= r < hi)
+                                                 
+                                      
+            va8 = struct.pack('<Q', IB + o)
+            in_table = outside = 0
+            for x in self.pe.sections:
+                seg2 = self.buf[x['rp']:x['rp'] + x['rs']]
+                for m in re.finditer(re.escape(va8), seg2):
+                    hr = x['va'] + m.start()
+                    if self.TABLE <= hr < self.TABLE + GROUPS * GS * 8:
+                        in_table += 1
+                    else:
+                        outside += 1
             obj_ranges.append(dict(lo=o, hi=hi, referrers=who, reloc_targets=nr,
-                                   nonzero=sum(1 for c in body if c), bytes=len(body)))
+                                   nonzero=sum(1 for c in body if c), bytes=len(body),
+                                   data_ptrs_in_table=in_table, data_ptrs_outside=outside))
         readers = sorted({f for f, ts in refs.items()
                           if any(self.TABLE <= t < self.TABLE + GROUPS * GS * 8 for t in ts)})
         rd = []
@@ -194,31 +205,50 @@ class Surface:
         return dict(table=self.TABLE, groups=GROUPS, slots_per_group=GS, per_slot=per_slot,
                     objects=obj_ranges, readers=rd)
 
-    # ---- 3) AC 字面量清点 ----
+                           
     def literals(self):
         refs, callers, sites = self.refs_and_callers()
         KEY = re.compile(b'(uncheetah|uncheater|custodia|\\.smt|1t_cPrPctNtF|XignCode|error code|error Hcode)')
-        lo, hi = NAMEBLK_HINT
+                                                    
+                               
+        wins = []
         try:
-            d0 = self.buf[self.pe.r2o(lo):self.pe.r2o(hi)]
+            anchors = [int(s['rva'], 16) for s in self.derived['strings']]
+            anchors.append(int([c for c in self.derived['controls']
+                                if c['id'] == 'handler_table_body'][0]['rva'], 16))
         except Exception:
-            lo = min(int(s['rva'], 16) for s in self.derived['strings']) - 0xB00
-            hi = lo + 0x1000
-            d0 = self.buf[self.pe.r2o(lo):self.pe.r2o(hi)]
-        items = [(lo + m.start(), m.group()[:-1]) for m in re.finditer(rb'[^\x00]{4,}\x00', d0)]
+            anchors = []
+        for a in anchors:
+            wins.append((max(0, a - 0x400), a + 0x400))
+        wins.append(NAMEBLK_HINT)
+        wins.sort()
+        merged = []
+        for a, b in wins:
+            if merged and a <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+            else:
+                merged.append((a, b))
+        items = {}
+        for lo, hi in merged:
+            try:
+                d0 = self.buf[self.pe.r2o(lo):self.pe.r2o(hi)]
+            except Exception:
+                continue
+            for m in re.finditer(rb'[^\x00]{4,}\x00', d0):
+                r = lo + m.start()
+                if r not in items:
+                    items[r] = m.group()[:-1]
         out = []
-        for r, s in items:
+        for r, s in sorted(items.items()):
             if not KEY.search(s):
                 continue
             wr = sorted({hex(f) for t, lst in sites.items() if r <= t < r + len(s) + 1 for f, _s in lst})
             scrubbed = any(int(x['rva'], 16) == r for x in self.derived['strings'])
             out.append(dict(rva=r, text=s.decode('latin1'), rip_referrers=wr, already_scrubbed=scrubbed))
-        return dict(block=(hex(lo), hex(hi)), strings=len(items), ac_strings=out)
+        return dict(block=[(hex(a), hex(b)) for a, b in merged], strings=len(items), ac_strings=out)
 
-    # ---- 4) 最大安全档位组装 ----
+                           
     def slot_pokes(self):
-        """把派发表里所有指向 .text 且不是 .pdata 函数入口的槽，改写成一个已桩派发器的地址。
-        槽值本身是"镜像基+RVA"且 28/28 都是重定位目标，所以写入值也必须按 VA 存，加载器照常搬家。"""
         tm = self.table_map()
         IB = self.pe.image_base
         ents = self.derived['entries']
@@ -239,17 +269,29 @@ class Surface:
                     continue
                 if r in self.ent or r in self.stubbed:
                     continue
-                # 表是数据，sites 只收代码引用：用它标出"槽指向的是不是共享例程"
+                                                      
+                                                               
+                                                           
+                                         
                 ext = sorted({hex(f) for f, s in sites.get(r, [])})
+                real_ext = sorted({hex(f) for f, s in sites.get(r, []) if self.real_instruction(s)})
+                tail_hi = self.T['va'] + self.T['vs']
                 rec = dict(id="slot%d_%d" % (gi, si), rva=q, min_tier=7,
                            bytes=struct.pack("<Q", IB + tgt).hex(), from_rva=r,
-                           enclosing=self.func_of(r), shared_referrers=len(ext), extern=ext[:5])
+                           enclosing=self.func_of(r), shared_referrers=len(ext), extern=ext[:5],
+                           target_is_pdata=r in self.ent,
+                           target_in_ac_region=bool(self.BLOB[0] <= r < tail_hi),
+                           target_real_referrers=real_ext[:6],
+                           target_real_referrer_count=len(real_ext))
                 out.append(rec)
                 if ext:
                     shared.append(rec)
         if not out:
             raise SurfaceError('没有需要重定向的槽（可能表结构判断变了）')
-        return dict(target=tgt, pokes=out, shared=shared)
+        non_ac = sum(1 for k in out if not k['target_in_ac_region'])
+        with_callers = sum(1 for k in out if k['target_real_referrer_count'])
+        return dict(target=tgt, pokes=out, shared=shared,
+                    non_ac_targets=non_ac, targets_with_callers=with_callers)
 
     def max_tiers(self):
         chk, reg, tm = self.checks()
@@ -261,8 +303,6 @@ class Surface:
                     slots=self.slot_pokes())
 
     def checks(self):
-        """逐项判定作用点是否存在、可否安全改写，不抛错。
-        rows = [(组, 名称, 命中?, 命中说法, 缺失说法)]；max_tiers() 用它硬断言，plan() 用它逐项取舍。"""
         reg = self.ac_region()
         tm = self.table_map()
         n_fp = sum(1 for v in reg['tail_fingerprints'].values() if v)
@@ -281,11 +321,12 @@ class Surface:
              '缺 %s' % [k for k, v in reg['tail_fingerprints'].items() if not v]),
         ]
         for i, o in enumerate(tm['objects']):
-            ok = not o['referrers'] and not o['reloc_targets']
+            ok = not o['referrers'] and not o['reloc_targets'] and not o.get('data_ptrs_outside', 0)
             rows.append(('V6', '派发对象 %d 可抹' % i, ok,
-                         '%d B，零静态引用零重定位' % o['bytes'],
+                         '%d B，零代码引用零重定位；数据侧仅被本表 slot0 指向（AC 自身账本）' % o['bytes'],
                          '被静态引用 %s' % o['referrers'][:3] if o['referrers']
-                         else '含 %d 个重定位目标' % o['reloc_targets']))
+                         else ('含 %d 个重定位目标' % o['reloc_targets'] if o['reloc_targets']
+                               else '表外数据指针 %d 个，消费面不明 ⇒ 不抹' % o.get('data_ptrs_outside', -1))))
         for rd in tm['readers']:
             if rd['already_stubbed']:
                 continue
@@ -294,15 +335,16 @@ class Surface:
         try:
             sp = self.slot_pokes()
             rows.append(('V7', '派发表有待重定向的槽', bool(sp['pokes']),
-                         '%d 个槽 → 桩 %s（共享槽 %d 个不动）' % (
-                             len(sp['pokes']), hex(sp['target']), len(sp['shared'])),
+                         '%d 个槽 → 桩 %s（共享槽 %d 个不动；%d 个槽目标在 AC 区外——无 unwind 的 '
+                         'thunk/助手，直调不经表，其中 %d 个有真实直调者）' % (
+                             len(sp['pokes']), hex(sp['target']), len(sp['shared']),
+                             sp.get('non_ac_targets', -1), sp.get('targets_with_callers', -1)),
                          '一个槽都不需要重定向'))
         except SurfaceError as ex:
             rows.append(('V7', '派发表有待重定向的槽', False, '', str(ex)))
         return rows, reg, tm
 
     def derive_steps(self):
-        """逐级跑引擎锚定，返回 (rows, dv, r)。某一级不成立就停，后面不再猜。"""
         dv = _d.Deriver(self.buf)
         rows = []
         try:
@@ -344,14 +386,12 @@ class Surface:
         return rows, dv, r
 
     def plan(self, pid=None):
-        """一条流程用的容忍式计划：命中的动作写进 profile，没命中的记进报告并跳过。
-        返回 (rows, prof)；prof=None 表示基础锚定不成立，这颗没有可执行的东西。"""
         import copy
         rows, dv, r = self.derive_steps()
         if r is None:
             return rows, None
         p = _d.emit(dv, r, pid or 'plan', self.name or 'input.exe')
-        self.derived = p          # checks()/slot_pokes() 都从这份锚定结果取坐标
+        self.derived = p                                             
         self.prof = p
         p = copy.deepcopy(p)
         try:
@@ -362,7 +402,7 @@ class Surface:
         for g, nm, ok, why_ok, why_bad in chk:
             rows.append((g, nm, ok, why_ok if ok else why_bad))
         if reg is not None:
-            self.measure = {'region': reg, 'table': tm}   # 调用方直接取测量值，不必再测一遍
+            self.measure = {'region': reg, 'table': tm}                     
         fam = {}
         for g, _nm, ok, _a, _b in chk:
             fam[g] = fam.get(g, True) and ok
@@ -398,7 +438,7 @@ class Surface:
         for t in p['tiers']:
             g = TIERS_META.get(t['name'], ('未知', '没有登记依据'))
             t['grade'], t['basis'] = g[0], g[1]
-        # 找到了但故意不动的东西也要占一行，否则"清到什么程度"这件事只有我知道
+                                             
         try:
             lit = self.literals()
             keep = [x for x in lit['ac_strings'] if not x['already_scrubbed']]
@@ -434,7 +474,7 @@ class Surface:
                       for k in mt['slots']['pokes']]
         for c in p['controls']:
             if c.get('poison'):
-                c['skip_if_tier'] = 7      # 第 7 档会合法改写表槽，这一对照组到 7 就不再核
+                c['skip_if_tier'] = 7                                  
         RET1 = 'b001c39090'
         for r in tm['readers']:
             if r['already_stubbed']:

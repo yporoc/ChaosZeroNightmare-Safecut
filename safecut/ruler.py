@@ -1,6 +1,3 @@
-"""三条互不依赖的判据：计划逐段到位、产物无计划外差异、对照区与文件头未被波及。
-判据三的唯一例外是 CheckSum 字段——它本身就落在 SizeOfHeaders 内。
-"""
 from . import pe as _pe
 
 
@@ -26,8 +23,8 @@ def verify(data, fi, pe, prof, tier, writes):
         off = pe.r2o(c['rva'])
         if data[off:off + 16] != fi[off:off + 16]:
             raise AssertionError('对照组被误伤: %s @%#x' % (c['id'], c['rva']))
-    # 判据三必须独立于判据二：豁免表不取自 writes（否则判据二先拦，这条永远轮不到），
-    # 只允许 CheckSum 那 4 字节变动（校验和可复现时引擎会写回新值）。
+                                                 
+                                            
     ck_lo, ck_hi = pe.checksum_off, pe.checksum_off + 4
     for s, e in rr:
         if s >= pe.sizeof_headers:
@@ -38,7 +35,6 @@ def verify(data, fi, pe, prof, tier, writes):
 
 
 def poison_test(data, fi, pe, prof, tier, writes):
-    """必须红：在对照组靶子上翻 1 bit，尺子若放行就是尺子坏。"""
     tgt = [c for c in prof['ctrl'] if c['poison']]
     if not tgt:
         raise AssertionError('profile 没标 poison 靶子，无法自证')
