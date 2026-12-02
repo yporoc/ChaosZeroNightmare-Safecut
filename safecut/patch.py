@@ -1,4 +1,3 @@
-"""前置检查与四档构建。全部改动只由 profile 决定，构建器本身不含目标程序坐标。"""
 import bisect
 import re
 import struct
@@ -11,11 +10,6 @@ class PreflightError(RuntimeError):
 
 
 def _classify_jump_candidates(fi, pe, cand):
-    """对正则扫出的 e8/e9"外部跳入体内"候选做指令边界核验，返回 (真跳入, 假阳性)。
-    口径与 acsurface.real_instruction 一致：frm 必须是它所在 .pdata 函数从入口
-    线性反汇编出来的指令边界；否则那只是恰好落进指令流中间的字节（假阳性）。
-    核不了（无 capstone / frm 不在任何 .pdata 函数里）时保守按真跳入处理，
-    闸门行为与旧版一致，绝不放松。"""
     try:
         from capstone import Cs, CS_ARCH_X86, CS_MODE_64
         md = Cs(CS_ARCH_X86, CS_MODE_64)
@@ -39,7 +33,7 @@ def _classify_jump_candidates(fi, pe, cand):
         if ins is not None:
             real.append((hex(frm), hex(tgt)))
         elif md is None or f is None:
-            real.append((hex(frm), hex(tgt)))      # 核不了 ⇒ 保守判真，照旧拒绝
+            real.append((hex(frm), hex(tgt)))                       
         else:
             fp.append(dict(frm=hex(frm), tgt=hex(tgt), body=hex(b['lo']),
                            enclosing='%#x..%#x' % f, verified=True,
@@ -55,7 +49,6 @@ def _text(pe):
 
 
 def checksum_candidates(fi, pe):
-    """返回三种候选算法的算得值。写不写字段由 profile 的 candidates + 是否命中存储值决定。"""
     stored = struct.unpack_from('<I', fi, pe.checksum_off)[0]
     probe = bytearray(fi)
     struct.pack_into('<I', probe, pe.checksum_off, 0)

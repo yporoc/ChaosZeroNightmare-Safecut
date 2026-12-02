@@ -1,6 +1,3 @@
-"""命令行：build / verify-file / derive / probe / doctor。
-写盘边界：输入哈希须匹配 profile，产物目录不得等于源目录，写完读回再核，核不过删除本次写入。
-"""
 import argparse
 import hashlib
 import io
@@ -176,7 +173,7 @@ def cmd_derive(a):
 
 
 def cmd_probe(a):
-    from . import probe as _probe       # 只有 probe 子命令需要，GUI 路径不加载
+    from . import probe as _probe                                 
     fi = open(a.inp, 'rb').read()
     rep = _probe.report(fi)
     os.makedirs(os.path.abspath(a.out), exist_ok=True)
@@ -210,7 +207,7 @@ def cmd_verify_file(a):
     fi = _load_input(a.inp, prof)
     pe = _pe.PE(fi)
     prod = open(a.product, 'rb').read()
-    # 重建必须与 cmd_build 用同一个 ck_write：校验和可复现时引擎会写回，固定 False 会让复核在这里不一致
+                                                                    
     pf = _patch.preflight(fi, pe, prof)
     data, writes, _ = _patch.build(fi, pe, prof, a.tier, pf['ck_write'])
     if sha(prod) != sha(data):

@@ -1,6 +1,3 @@
-"""自动重锚定：从一颗 PE 推出各档坐标，八条锚按依赖顺序逐条带唯一性断言。
-任一条 0 命中或多命中且无法消歧 ⇒ 拒绝产出 profile 并打印候选分布。
-"""
 import bisect
 import re
 import struct
@@ -51,7 +48,6 @@ class Deriver:
         return (lo, hi) if lo <= rva < hi else None
 
     def strings(self):
-        """在 .rdata/.data 里按形状分箱的 ASCII 串（返回 [(rva, 文本)]）。"""
         out = defaultdict(list)
         for x in self.pe.sections:
             if x['n'] not in ('.rdata', '.data'):
@@ -61,7 +57,7 @@ class Deriver:
             for rx, tag in ((EVENT_RE, 'event'), (SEAM_RE, 'seam'), (PATH_RE, 'path'), (FMT_RE, 'fmt')):
                 for m in rx.finditer(seg):
                     out[tag].append((base + m.start(), seg[m.start():m.end() - 1].decode('latin1')))
-        # token 只在"磁盘路径串所在的名字块"里找，否则任何 12~20 字符标识符都会误命中
+                                                       
         win = []
         for rva, txt in out['path']:
             win.append((rva - 0x80, rva + 0x80))
@@ -108,7 +104,7 @@ class Deriver:
             p += 20
         return out
 
-    # ---- B 派发器：被数据段指针引用、且共享同一个 .data 全局上下文的邻近函数 ----
+                                                      
     def dispatchers(self, s):
         d = defaultdict(set)
         for x in self.pe.sections:
@@ -127,7 +123,6 @@ class Deriver:
         return dict(sorted(((hex(k), v) for k, v in d.items())))
 
     def dispatchers_near_body(self, body, s):
-        """候选=线程体邻域内、共享同一数据段全局、且它们的指针槽等距(gcd>8)的那一组。"""
         from math import gcd
         near = [v for v in self.ptr_referred if 0 < abs(v - body) < 0x2000 and v != body]
         _need(near, 'B 派发器', '线程体 %#x 邻域内没有可当派发槽的函数' % body)
@@ -164,7 +159,7 @@ class Deriver:
                                         slots=[hex(x) for x in slots])
         return {('slot%d' % i): v for i, v in enumerate(sorted(fs))}
 
-    # ---- C 线程体 ----
+                     
     def thread_body(self, s):
         cand = defaultdict(set)
         for tag in ('path', 'token'):
@@ -185,7 +180,7 @@ class Deriver:
                                         bounds=hex(self.frmap[f][0]) + '..' + hex(self.frmap[f][1]))
         return f
 
-    # ---- D spawn 站点 ----
+                          
     def spawn_site(self, body):
         iat = self.iat_names()
         sites = []
@@ -214,9 +209,8 @@ class Deriver:
                                   bytes=self.fi[self.pe.r2o(st):self.pe.r2o(st) + 6].hex())
         return st
 
-    # ---- E 解密单元表 ⇒ blob 边界 ----
+                                 
     def blob(self):
-        """找"等差指针数组"（每个解密单元一员，步长 D）：数组在数据段，值指向 .text 里的高熵体。"""
         import numpy as np
         best = None
         for x in self.pe.sections:
@@ -244,7 +238,7 @@ class Deriver:
                 for i in range(k + 1)]
         chain_lo = min(vals)
         lo, hi = min(vals), max(vals)
-        # 数组头部常有 1~2 个非等差项（单元总数、blob 真正的头），回头最多 4 个槽把它们捡回来
+                                                          
         rl0 = self.pe.reloc_targets()
         for back in range(1, 5):
             try:
@@ -265,7 +259,7 @@ class Deriver:
                                  steps=[hex(vals[i + 1] - vals[i]) for i in range(min(3, k))])
         return lo, hi
 
-    # ---- F 抹串目标 ----
+                      
     def scrub_strings(self, s, body):
         out = []
         for tag in ('path', 'token'):
@@ -276,9 +270,8 @@ class Deriver:
         self.evid['strings'] = [hex(x) for x in sorted(out)]
         return sorted(out)
 
-    # ---- G 派发表本体 ----
+                       
     def table(self, disp):
-        """派发器在数据段里的指针槽等距排列 ⇒ 组步长 G = 相邻差的 gcd；再试组内偏移 j 让形状成立。"""
         from math import gcd
         slots = sorted({p for v in disp.values() for p in self.ptr_referred.get(v, set())})
         _need(len(slots) == len(disp), 'G 派发表', '每个派发器应在数据段恰有一个指针槽，实得 %s' %
@@ -315,7 +308,7 @@ class Deriver:
                                   slots=[hex(x) for x in slots])
         return A
 
-    # ---- H 对照组 ----
+                     
     def controls(self, body, disp, tbl, blobs):
         keep = {body} | set(disp.values())
         fr = self.pe.functions()
@@ -352,13 +345,12 @@ class Deriver:
                     table=tbl, ctrl=ctrl, evidence=self.evid)
 
 
-RET0 = '31c0c39090'          # xor eax,eax; ret; nop
-RET1 = 'b001c39090'          # mov al,1; ret; nop
-NOP6 = '31c090909090'        # xor eax,eax + 4 nop（覆盖 6 字节 call [rip+d]）
+RET0 = '31c0c39090'                                 
+RET1 = 'b001c39090'                              
+NOP6 = '31c090909090'                                                   
 
 
 def emit(dv, r, pid, bname):
-    """把 derive 结果写成 profile 结构。返回的桩字节策略：线程体/创建点返回 0，派发槽返回 1。"""
     body, site, disp = r['body'], r['site'], r['disp']
     ents = [dict(id='T1_thread_loader', rva=hex(body), n=5,
                  orig=dv.fi[dv.pe.r2o(body):dv.pe.r2o(body) + 5].hex(), new=RET0, tier=1,

@@ -1,4 +1,3 @@
-"""profile 的加载与净化检查：只允许哈希、长度、RVA、桩字节、阈值与 ASCII 说明。"""
 import io
 import json
 import os
@@ -90,8 +89,6 @@ def load(path):
 
 
 def autodetect(profdir, fi):
-    """在目录里找唯一能匹配这颗输入的 profile。两级：先 sha256，再锚指纹。
-    命中 0 个或多个都拒绝——绝不"取第一个匹配"。返回 (profile, 依据)。"""
     import glob
     import hashlib
     cands = sorted(glob.glob(os.path.join(profdir, '*.json')))

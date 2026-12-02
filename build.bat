@@ -1,6 +1,5 @@
 @echo off
 setlocal enabledelayedexpansion
-rem safecut build script: produces dist\safecut.exe (single file, no console window)
 where python >nul 2>&1
 if errorlevel 1 (
   echo [x] python not found in PATH
@@ -15,7 +14,7 @@ if errorlevel 1 (
 )
 echo [2/4] pyinstaller
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name safecut ^
-  --paths . --specpath build --collect-all customtkinter --collect-all capstone ^
+  --paths . --specpath build --collect-all customtkinter --collect-all capstone --collect-all pefile ^
   --exclude-module test --exclude-module unittest --exclude-module setuptools ^
   --exclude-module pydoc_data --log-level WARN app.py
 if errorlevel 1 (

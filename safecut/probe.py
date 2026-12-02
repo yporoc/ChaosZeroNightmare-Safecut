@@ -1,4 +1,3 @@
-"""只读体检：把一颗 PE 的结构事实整理成可机读报告，不做判定、不写输入。"""
 import hashlib
 import struct
 from collections import Counter
@@ -17,7 +16,6 @@ ANCHORS = [b'uncheetah', b'init_uncheetah', b'cookkie', b'.smt', b'custodia', b'
 
 
 def high_entropy_spans(pe, text, thr=7.5, blk=0x10000):
-    """按 64 KiB 块标出高熵区，返回合并后的极大区间 [(rva,bytes,mean_ent)]。"""
     seg = text['rs']
     out = []
     cur = None
@@ -63,7 +61,7 @@ def report(fi, keyword=True):
                          total_bytes=sum(b - a for a, b, u in fr))
     rl = pe.reloc_targets()
     d['reloc'] = dict(dir=hex(pe.dir(5)[0]), size=pe.dir(5)[1], targets=len(rl))
-    # LoadConfig 手工偏移解码（x64），并与 pefile 交叉对账（装了就对，没装就单路）
+                                                       
     lcrva, lcsz = pe.dir(10)
     lc = dict(present=bool(lcrva), rva=hex(lcrva), size=lcsz)
     if lcrva:
@@ -74,7 +72,7 @@ def report(fi, keyword=True):
         lc['raw_first_96'] = raw[:96].hex()
         lc['nonzero_dwords'] = [[hex(i), hex(struct.unpack_from('<I', raw, i)[0])]
                                 for i in range(0, lcsz - 3, 4) if any(raw[i:i + 4])]
-        # 字段偏移以 pefile 为准；手工偏移表只在没有 pefile 时兜底，并且绝不与 pefile 混着报同一个名字
+                                                                    
         try:
             import pefile
             p = pefile.PE(data=fi, fast_load=True)
